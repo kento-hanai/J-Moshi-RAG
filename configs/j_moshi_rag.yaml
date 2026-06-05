@@ -1,0 +1,14 @@
+j_moshi:
+  hf_repo_id: kyutai/j-moshi
+  load_real_model: false
+  hf_token_env: HF_TOKEN
+
+retrieval:
+  knowledge_path: tests/fixtures/knowledge_ja.jsonl
+  top_k: 2
+
+rag:
+  backend: llm_search
+  llm_provider: mock
+  max_reference_chars: 600
+  retrieve_after_turn: 1

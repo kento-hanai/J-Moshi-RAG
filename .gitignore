@@ -1,0 +1,12 @@
+.test-venv/
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+chroma_db/
+chroma_db_paper/
+chroma_db_tagged/
+*.log
+third_party/
+firsttype-RAG/
