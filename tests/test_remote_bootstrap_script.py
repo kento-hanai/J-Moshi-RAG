@@ -50,6 +50,9 @@ def test_remote_bootstrap_supports_expected_modes():
         "moshirag-server",
         "jmoshi-moshirag-plan",
         "jmoshi-moshirag-server",
+        "translated-moshirag-check",
+        "translated-moshirag-server",
+        "translated-moshirag-gateway",
     ]:
         assert mode in script
 
@@ -126,6 +129,18 @@ def test_remote_bootstrap_checks_huggingface_access_before_reference_encoder():
     assert "Or export HF_TOKEN" in script
 
 
+def test_remote_bootstrap_can_run_reference_encoder_on_cpu():
+    script = BOOTSTRAP.read_text(encoding="utf-8")
+
+    assert '--reference-device)' in script
+    assert 'REFERENCE_DEVICE="$2"' in script
+    assert '--cuda-device "$REFERENCE_DEVICE"' in script
+    assert "reference_encoder_is_healthy" in script
+    assert "existing MoshiRAG reference encoder is healthy" in script
+    assert "reference_port_is_listening" in script
+    assert "refusing to load a duplicate encoder" in script
+
+
 def test_remote_bootstrap_supports_openai_compatible_llm_env_file():
     script = read_script()
 
@@ -144,8 +159,19 @@ def test_remote_bootstrap_has_explicit_hybrid_jmoshi_moshirag_mode():
     assert "mode=jmoshi-moshirag-server" in script
     assert "J-Moshi was not trained with MoshiRAG reference conditioning" in script
     assert '--hf-repo "$HF_REPO"' in script
-    assert "download_hf_file kyutai/moshika-rag-pytorch-bf16 config.json" in script
+    assert "create_jmoshi_moshirag_config" in script
+    assert 'conditioners.pop("first_speaker", None)' in script
+    assert 'MOSHIRAG_BASE_CONFIG_PATH="$MOSHIRAG_DIR/configs/moshirag.json"' in script
+    assert 'MOSHIRAG_CONFIG_PATH="$WORKDIR/jmoshi-moshirag-config.json"' in script
     assert '--config "$MOSHIRAG_CONFIG_PATH"' in script
+    assert '--batch-size "$MOSHIRAG_BATCH_SIZE"' in script
+    assert 'run_checked_moshi_server' in script
+    assert 'if value.device.type == "meta"' in script
+    assert "cpu_mimi_deepcopy" in script
+    assert 'server.deepcopy = cpu_mimi_deepcopy' in script
+    assert 'local STT Mimi copy placed on CPU' in script
+    assert 'NO_CUDA_GRAPH="${NO_CUDA_GRAPH:-1}"' in script
+    assert "with torch.no_grad():" in script
     assert "--execute-real was not provided" in script
 
 
@@ -157,3 +183,14 @@ def test_moshirag_jmoshi_plan_doc_exists():
     assert "MoshiRAG x J-Moshi Integration Plan" in text
     assert "nu-dialogue/j-moshi-ext" in text
     assert "reference_with_time" in text
+
+
+def test_remote_bootstrap_supports_translated_moshirag_stack():
+    script = read_script()
+
+    assert "mode=translated-moshirag-check" in script
+    assert "mode=translated-moshirag-server" in script
+    assert "mode=translated-moshirag-gateway" in script
+    assert "run_translated_moshirag_gateway.py" in script
+    assert "faster_whisper" in script
+    assert "facebook/mms-tts" not in script

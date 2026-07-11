@@ -12,7 +12,11 @@ MOSHIRAG_VENV="${HOME}/venvs/moshi-rag"
 HF_REPO="nu-dialogue/j-moshi-ext"
 JMOSHI_PORT="8998"
 MOSHIRAG_PORT="8998"
+MOSHIRAG_BATCH_SIZE="1"
 REFERENCE_PORT="8001"
+REFERENCE_DEVICE="0"
+TRANSLATION_GATEWAY_PORT="5011"
+TRANSLATION_ASR_MODEL="small"
 LLM_BACKEND="openai-compatible"
 REMOTE_LLM_BASE_URL="https://api.openai.com/v1"
 REMOTE_LLM_MODEL_NAME="gpt-4o-mini"
@@ -71,8 +75,24 @@ while [ "$#" -gt 0 ]; do
       MOSHIRAG_PORT="$2"
       shift 2
       ;;
+    --moshirag-batch-size)
+      MOSHIRAG_BATCH_SIZE="$2"
+      shift 2
+      ;;
     --reference-port)
       REFERENCE_PORT="$2"
+      shift 2
+      ;;
+    --reference-device)
+      REFERENCE_DEVICE="$2"
+      shift 2
+      ;;
+    --translation-gateway-port)
+      TRANSLATION_GATEWAY_PORT="$2"
+      shift 2
+      ;;
+    --translation-asr-model)
+      TRANSLATION_ASR_MODEL="$2"
       shift 2
       ;;
     --llm-backend)
@@ -117,7 +137,7 @@ if [ -z "$MODE" ]; then
 fi
 
 case "$MODE" in
-  health|mock-demo|adapter-server|real-jmoshi-plan|clone-third-party|jmoshi-check|jmoshi-server|jmoshi-tunnel-help|moshirag-check|moshirag-env-check|moshirag-reference-encoder|moshirag-server|moshirag-plan|jmoshi-moshirag-plan|jmoshi-moshirag-server)
+  health|mock-demo|adapter-server|real-jmoshi-plan|clone-third-party|jmoshi-check|jmoshi-server|jmoshi-tunnel-help|moshirag-check|moshirag-env-check|moshirag-reference-encoder|moshirag-server|moshirag-plan|jmoshi-moshirag-plan|jmoshi-moshirag-server|translated-moshirag-check|translated-moshirag-server|translated-moshirag-gateway)
     ;;
   *)
     echo "Unsupported mode: $MODE" >&2
@@ -348,6 +368,94 @@ print(hf_hub_download(repo_id=repo_id, filename=filename))
 PY
 }
 
+run_checked_moshi_server() {
+  python - "$@" <<'PY'
+import copy
+
+import torch
+from moshi import server
+from moshi.models import MimiModel, loaders
+
+original_get_moshi = loaders.CheckpointInfo.get_moshi
+
+def checked_get_moshi(checkpoint, *args, **kwargs):
+    model = original_get_moshi(checkpoint, *args, **kwargs)
+    meta_tensors = [
+        f"parameter {name} shape={tuple(value.shape)}"
+        for name, value in model.named_parameters()
+        if value.device.type == "meta"
+    ]
+    meta_tensors.extend(
+        f"buffer {name} shape={tuple(value.shape)}"
+        for name, value in model.named_buffers()
+        if value.device.type == "meta"
+    )
+    if meta_tensors:
+        details = "\n".join(meta_tensors[:100])
+        raise RuntimeError(
+            f"J-Moshi checkpoint left {len(meta_tensors)} meta tensors in the "
+            f"MoshiRAG runtime.\n{details}"
+        )
+    print("[hybrid-check] all Moshi parameters and buffers are materialized")
+    return model
+
+loaders.CheckpointInfo.get_moshi = checked_get_moshi
+
+def cpu_mimi_deepcopy(value, memo=None):
+    if not isinstance(value, MimiModel):
+        return copy.deepcopy(value, memo)
+    try:
+        source_device = next(value.parameters()).device
+    except StopIteration:
+        return copy.deepcopy(value, memo)
+    if source_device.type != "cuda":
+        return copy.deepcopy(value, memo)
+
+    # ServerState keeps this copy exclusively for per-session local STT. Build
+    # it on CPU without temporarily holding two complete Mimi models on CUDA.
+    value.to("cpu")
+    torch.cuda.empty_cache()
+    try:
+        result = copy.deepcopy(value, memo)
+    finally:
+        value.to(source_device)
+    print("[hybrid-check] local STT Mimi copy placed on CPU")
+    return result
+
+server.deepcopy = cpu_mimi_deepcopy
+with torch.no_grad():
+    server.main()
+PY
+}
+
+create_jmoshi_moshirag_config() {
+  local source_config="$1"
+  local output_config="$2"
+  python - "$source_config" "$output_config" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+source = Path(sys.argv[1])
+output = Path(sys.argv[2])
+config = json.loads(source.read_text(encoding="utf-8"))
+
+# J-Moshi has no trained first_speaker conditioner. Reference conditioning is
+# provided by the separate encoder service and remains enabled.
+conditioners = config.get("conditioners", {})
+conditioners.pop("first_speaker", None)
+fuser = config.get("fuser", {})
+for mode in ("sum", "streaming_sum", "prepend", "cross"):
+    values = fuser.get(mode)
+    if isinstance(values, list):
+        fuser[mode] = [value for value in values if value != "first_speaker"]
+
+output.parent.mkdir(parents=True, exist_ok=True)
+output.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+print(output)
+PY
+}
+
 MOSHIRAG_DIR="$REPO_DIR/third_party/moshi-rag"
 
 check_port() {
@@ -358,6 +466,15 @@ check_port() {
   else
     echo "[remote] ss command not found; skipping port check"
   fi
+}
+
+reference_encoder_is_healthy() {
+  command -v curl >/dev/null 2>&1 && \
+    curl -fsS --max-time 5 "http://127.0.0.1:${REFERENCE_PORT}/health" >/dev/null
+}
+
+reference_port_is_listening() {
+  command -v ss >/dev/null 2>&1 && ss -tln | grep -q ":${REFERENCE_PORT}"
 }
 
 print_moshirag_candidates() {
@@ -613,10 +730,19 @@ PY
     echo "[remote] This mode can load reference encoder weights and may download large files."
     print_moshirag_candidates
     check_port "$REFERENCE_PORT"
+    if reference_encoder_is_healthy; then
+      echo "[remote] existing MoshiRAG reference encoder is healthy on port ${REFERENCE_PORT}; reusing it"
+      exit 0
+    fi
+    if reference_port_is_listening; then
+      echo "[remote] port ${REFERENCE_PORT} is occupied but its /health endpoint is not responding" >&2
+      echo "[remote] inspect the existing process before restarting it; refusing to load a duplicate encoder" >&2
+      exit 2
+    fi
     if [ "$EXECUTE_REAL" != "1" ]; then
       echo "[remote] Not executing reference encoder because --execute-real was not provided."
       echo "[remote] Candidate command:"
-      echo "python -m moshi.server_conditioner --config hf://kyutai/moshika-rag-pytorch-bf16/config.json --moshi-weight hf://kyutai/moshika-rag-pytorch-bf16/model.safetensors --cuda-device 0 --conditioner reference_with_time --port ${REFERENCE_PORT}"
+      echo "python -m moshi.server_conditioner --config hf://kyutai/moshika-rag-pytorch-bf16/config.json --moshi-weight hf://kyutai/moshika-rag-pytorch-bf16/model.safetensors --cuda-device ${REFERENCE_DEVICE} --conditioner reference_with_time --port ${REFERENCE_PORT}"
       exit 0
     fi
     if [ ! -d "$MOSHIRAG_DIR" ]; then
@@ -626,11 +752,11 @@ PY
     activate_moshirag_venv
     check_moshirag_hf_access
     export PYTHONPATH="$MOSHIRAG_DIR/moshi${PYTHONPATH:+:$PYTHONPATH}"
-    echo "[remote] starting MoshiRAG reference encoder in foreground"
+    echo "[remote] starting MoshiRAG reference encoder in foreground on ${REFERENCE_DEVICE}"
     python -m moshi.server_conditioner \
       --config hf://kyutai/moshika-rag-pytorch-bf16/config.json \
       --moshi-weight hf://kyutai/moshika-rag-pytorch-bf16/model.safetensors \
-      --cuda-device 0 \
+      --cuda-device "$REFERENCE_DEVICE" \
       --conditioner reference_with_time \
       --port "$REFERENCE_PORT"
     ;;
@@ -681,6 +807,7 @@ PY
       --host 0.0.0.0 \
       --port "$MOSHIRAG_PORT" \
       --hf-repo kyutai/moshika-rag-pytorch-bf16 \
+      --batch-size "$MOSHIRAG_BATCH_SIZE" \
       --init-active-speaker model
     ;;
   jmoshi-moshirag-plan)
@@ -694,7 +821,7 @@ PY
     echo "[remote] J-Moshi was not trained with MoshiRAG reference conditioning; output quality is not guaranteed."
     print_moshirag_candidates
     echo "[remote] Hybrid candidate command:"
-    echo "python -m moshi.server --hf-repo ${HF_REPO} --config <local-cache>/config.json --port ${MOSHIRAG_PORT}"
+    echo "python -m moshi.server --hf-repo ${HF_REPO} --config configs/moshirag.json --port ${MOSHIRAG_PORT}"
     if [ "$EXECUTE_REAL" != "1" ]; then
       echo "[remote] Not executing the hybrid server because --execute-real was not provided."
       exit 0
@@ -705,6 +832,8 @@ PY
     fi
     activate_moshirag_venv
     export PYTHONPATH="$MOSHIRAG_DIR/moshi${PYTHONPATH:+:$PYTHONPATH}"
+    export NO_CUDA_GRAPH="${NO_CUDA_GRAPH:-1}"
+    export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
     export REFERENCE_ENCODER_URL="${REFERENCE_ENCODER_URL:-http://127.0.0.1:${REFERENCE_PORT}}"
     export LLM_BASE_URL="${LLM_BASE_URL:-$REMOTE_LLM_BASE_URL}"
     export LLM_MODEL_NAME="${LLM_MODEL_NAME:-$REMOTE_LLM_MODEL_NAME}"
@@ -722,14 +851,97 @@ PY
     fi
     echo "[remote] starting hybrid J-Moshi x MoshiRAG server in foreground"
     echo "[remote] J-Moshi repo=$HF_REPO"
-    echo "[remote] MoshiRAG config=kyutai/moshika-rag-pytorch-bf16/config.json"
-    MOSHIRAG_CONFIG_PATH="$(download_hf_file kyutai/moshika-rag-pytorch-bf16 config.json)"
+    echo "[remote] MoshiRAG batch size=$MOSHIRAG_BATCH_SIZE"
+    echo "[remote] CUDA graphs disabled for 32 GB single-GPU compatibility: $NO_CUDA_GRAPH"
+    MOSHIRAG_BASE_CONFIG_PATH="$MOSHIRAG_DIR/configs/moshirag.json"
+    if [ ! -f "$MOSHIRAG_BASE_CONFIG_PATH" ]; then
+      echo "MoshiRAG runtime config not found: $MOSHIRAG_BASE_CONFIG_PATH" >&2
+      exit 1
+    fi
+    MOSHIRAG_CONFIG_PATH="$WORKDIR/jmoshi-moshirag-config.json"
+    create_jmoshi_moshirag_config "$MOSHIRAG_BASE_CONFIG_PATH" "$MOSHIRAG_CONFIG_PATH" >/dev/null
     echo "[remote] resolved MoshiRAG config=$MOSHIRAG_CONFIG_PATH"
-    python -m moshi.server \
+    echo "[remote] disabled unsupported conditioner: first_speaker"
+    run_checked_moshi_server \
       --host 0.0.0.0 \
       --port "$MOSHIRAG_PORT" \
       --hf-repo "$HF_REPO" \
       --config "$MOSHIRAG_CONFIG_PATH" \
+      --batch-size "$MOSHIRAG_BATCH_SIZE" \
       --init-active-speaker model
+    ;;
+  translated-moshirag-check)
+    echo "[remote] mode=translated-moshirag-check"
+    activate_moshirag_venv
+    export PYTHONPATH="$REPO_DIR/src:$MOSHIRAG_DIR/moshi${PYTHONPATH:+:$PYTHONPATH}"
+    python - <<'PY'
+import importlib.util
+
+for name in ["aiohttp", "fastapi", "uvicorn", "sphn", "faster_whisper", "transformers"]:
+    print(f"[remote] {name} importable: {importlib.util.find_spec(name) is not None}")
+PY
+    echo "[remote] MoshiRAG health:"
+    curl -fsS --max-time 5 "http://127.0.0.1:${MOSHIRAG_PORT}/api/health" || true
+    echo
+    echo "[remote] reference encoder health:"
+    curl -fsS --max-time 5 "http://127.0.0.1:${REFERENCE_PORT}/health" || true
+    echo
+    echo "[remote] gateway port=${TRANSLATION_GATEWAY_PORT}, ASR model=${TRANSLATION_ASR_MODEL}"
+    ;;
+  translated-moshirag-server)
+    echo "[remote] mode=translated-moshirag-server"
+    echo "[remote] Runs the trained English MoshiRAG front-end; model downloads require --execute-real."
+    if [ "$EXECUTE_REAL" != "1" ]; then
+      echo "[remote] Not loading the real MoshiRAG model without --execute-real."
+      exit 0
+    fi
+    if ! reference_encoder_is_healthy; then
+      echo "[remote] reference encoder is not healthy on port ${REFERENCE_PORT}" >&2
+      exit 2
+    fi
+    activate_moshirag_venv
+    export PYTHONPATH="$MOSHIRAG_DIR/moshi${PYTHONPATH:+:$PYTHONPATH}"
+    export NO_CUDA_GRAPH="${NO_CUDA_GRAPH:-1}"
+    export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
+    export REFERENCE_ENCODER_URL="http://127.0.0.1:${REFERENCE_PORT}"
+    export LLM_BASE_URL="${LLM_BASE_URL:-$REMOTE_LLM_BASE_URL}"
+    export LLM_MODEL_NAME="${LLM_MODEL_NAME:-$REMOTE_LLM_MODEL_NAME}"
+    if [ -z "${LLM_API_KEY:-}" ]; then
+      export LLM_API_KEY="${!LLM_API_KEY_ENV:-}"
+    fi
+    if [ -z "${LLM_API_KEY:-}" ]; then
+      echo "${LLM_API_KEY_ENV} is required for translated MoshiRAG." >&2
+      exit 1
+    fi
+    echo "[remote] starting trained English MoshiRAG on port ${MOSHIRAG_PORT}"
+    run_checked_moshi_server \
+      --host 0.0.0.0 \
+      --port "$MOSHIRAG_PORT" \
+      --hf-repo kyutai/moshika-rag-pytorch-bf16 \
+      --batch-size "$MOSHIRAG_BATCH_SIZE" \
+      --init-active-speaker model
+    ;;
+  translated-moshirag-gateway)
+    echo "[remote] mode=translated-moshirag-gateway provider=${PROVIDER}"
+    if [ ! -f "$REPO_DIR/scripts/run_translated_moshirag_gateway.py" ]; then
+      echo "translation gateway script is missing from the remote checkout; push local changes first" >&2
+      exit 1
+    fi
+    if [ "$PROVIDER" = "real" ] && [ "$EXECUTE_REAL" != "1" ]; then
+      echo "[remote] provider=real may download CPU ASR/TTS models; add --execute-real explicitly." >&2
+      exit 2
+    fi
+    activate_moshirag_venv
+    export PYTHONPATH="$REPO_DIR/src:$MOSHIRAG_DIR/moshi${PYTHONPATH:+:$PYTHONPATH}"
+    echo "[remote] starting translation gateway on port ${TRANSLATION_GATEWAY_PORT}"
+    python "$REPO_DIR/scripts/run_translated_moshirag_gateway.py" \
+      --host 0.0.0.0 \
+      --port "$TRANSLATION_GATEWAY_PORT" \
+      --provider "$PROVIDER" \
+      --moshirag-url "http://127.0.0.1:${MOSHIRAG_PORT}/api/chat" \
+      --llm-base-url "$REMOTE_LLM_BASE_URL" \
+      --llm-model-name "$REMOTE_LLM_MODEL_NAME" \
+      --llm-api-key-env "$LLM_API_KEY_ENV" \
+      --asr-model "$TRANSLATION_ASR_MODEL"
     ;;
 esac
