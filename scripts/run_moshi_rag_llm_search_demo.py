@@ -11,7 +11,13 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from j_moshi_rag import LLMSearchBackend, MockJMoshiAdapter, MoshiRAGAdapter, load_config
+from j_moshi_rag import (
+    LLMSearchBackend,
+    MockJMoshiAdapter,
+    MoshiRAGAdapter,
+    build_reference_system_prompt,
+    load_config,
+)
 
 
 def main() -> None:
@@ -20,6 +26,11 @@ def main() -> None:
     parser.add_argument("--provider", default="mock")
     parser.add_argument("--session-id", default="demo-user")
     parser.add_argument("--config", default="configs/j_moshi_rag.yaml")
+    parser.add_argument(
+        "--show-fallback-prompt",
+        action="store_true",
+        help="Print the prompt fallback for a text-conditioned generator.",
+    )
     args = parser.parse_args()
 
     config = load_config(Path(args.config))
@@ -51,6 +62,15 @@ def main() -> None:
     print()
     print("[Mock J-Moshi Response]")
     print(j_moshi_response)
+    if args.show_fallback_prompt:
+        print()
+        print("[System Prompt Fallback]")
+        print(
+            build_reference_system_prompt(
+                user_text=args.query,
+                reference_text=reference_text,
+            )
+        )
 
 
 if __name__ == "__main__":

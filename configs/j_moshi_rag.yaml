@@ -1,10 +1,10 @@
 j_moshi:
-  hf_repo_id: kyutai/j-moshi
+  hf_repo_id: nu-dialogue/j-moshi-ext
   load_real_model: false
   hf_token_env: HF_TOKEN
 
 retrieval:
-  knowledge_path: tests/fixtures/knowledge_ja.jsonl
+  knowledge_path: data/knowledge_papers_ja.jsonl
   top_k: 2
 
 rag:

@@ -10,9 +10,15 @@ from .models import (
     TranslationResult,
 )
 from .pipeline import JapaneseToEnglishAudioPipeline
+from .moshirag_folder_inference import MoshiRAGFolderInference, MoshiRAGInferenceResult
 from .response_pipeline import EnglishToJapaneseAudioPipeline
+from .roundtrip_pipeline import (
+    JapaneseMoshiRAGRoundTripPipeline,
+    MockMoshiRAGAudioProvider,
+    RoundTripPipelineResult,
+)
 from .translator import LLMTranslationProvider, MockTranslationProvider, TranslationProvider
-from .tts import MockTTSProvider, SystemTTSProvider, TTSProvider
+from .tts import MockTTSProvider, OpenAICompatibleTTSProvider, SystemTTSProvider, TTSProvider
 
 __all__ = [
     "ASRProvider",
@@ -21,11 +27,17 @@ __all__ = [
     "EnglishToJapaneseAudioPipeline",
     "FasterWhisperASRProvider",
     "JapaneseToEnglishAudioPipeline",
+    "JapaneseMoshiRAGRoundTripPipeline",
     "LLMTranslationProvider",
     "MockASRProvider",
     "MockTTSProvider",
+    "MockMoshiRAGAudioProvider",
     "MockTranslationProvider",
     "PipelineResult",
+    "MoshiRAGFolderInference",
+    "MoshiRAGInferenceResult",
+    "OpenAICompatibleTTSProvider",
+    "RoundTripPipelineResult",
     "SynthesisResult",
     "SystemTTSProvider",
     "TTSProvider",

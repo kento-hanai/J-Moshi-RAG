@@ -17,17 +17,25 @@ REFERENCE_PORT="8001"
 REFERENCE_DEVICE="0"
 TRANSLATION_GATEWAY_PORT="5011"
 TRANSLATION_ASR_MODEL="small"
+ASR_DEVICE="cpu"
+ASR_COMPUTE_TYPE="int8"
 INPUT_AUDIO="tests/fixtures/japanese_question.wav"
 OUTPUT_AUDIO="artifacts/moshirag_input_en.wav"
 ASR_PROVIDER="mock"
 TRANSLATION_PROVIDER="mock"
 TTS_PROVIDER="mock"
+MOSHIRAG_ROOT="third_party/moshi-rag"
+MOSHIRAG_PYTHON="${HOME}/venvs/moshi-rag/bin/python"
+MOSHIRAG_OUTPUT_DIR="artifacts/roundtrip/moshirag"
+MOSHIRAG_TIMEOUT="600"
+KEEP_INTERMEDIATE="0"
 LLM_BACKEND="openai-compatible"
 REMOTE_LLM_BASE_URL="https://api.openai.com/v1"
 REMOTE_LLM_MODEL_NAME="gpt-4o-mini"
 LLM_API_KEY_ENV="OPENAI_API_KEY"
 REMOTE_ENV_FILE="${HOME}/.j-moshi-rag.env"
 EXECUTE_REAL="0"
+CONFIRM_MODEL_DOWNLOAD="0"
 REPO_URL=""
 
 while [ "$#" -gt 0 ]; do
@@ -100,6 +108,14 @@ while [ "$#" -gt 0 ]; do
       TRANSLATION_ASR_MODEL="$2"
       shift 2
       ;;
+    --asr-device)
+      ASR_DEVICE="$2"
+      shift 2
+      ;;
+    --asr-compute-type)
+      ASR_COMPUTE_TYPE="$2"
+      shift 2
+      ;;
     --input-audio)
       INPUT_AUDIO="$2"
       shift 2
@@ -119,6 +135,26 @@ while [ "$#" -gt 0 ]; do
     --tts-provider)
       TTS_PROVIDER="$2"
       shift 2
+      ;;
+    --moshirag-root)
+      MOSHIRAG_ROOT="$2"
+      shift 2
+      ;;
+    --moshirag-python)
+      MOSHIRAG_PYTHON="$2"
+      shift 2
+      ;;
+    --moshirag-output-dir)
+      MOSHIRAG_OUTPUT_DIR="$2"
+      shift 2
+      ;;
+    --moshirag-timeout)
+      MOSHIRAG_TIMEOUT="$2"
+      shift 2
+      ;;
+    --keep-intermediate)
+      KEEP_INTERMEDIATE="1"
+      shift
       ;;
     --llm-backend)
       LLM_BACKEND="$2"
@@ -144,6 +180,10 @@ while [ "$#" -gt 0 ]; do
       EXECUTE_REAL="1"
       shift
       ;;
+    --confirm-model-download)
+      CONFIRM_MODEL_DOWNLOAD="1"
+      shift
+      ;;
     *)
       echo "Unknown argument: $1" >&2
       exit 2
@@ -162,7 +202,7 @@ if [ -z "$MODE" ]; then
 fi
 
 case "$MODE" in
-  health|mock-demo|adapter-server|real-jmoshi-plan|clone-third-party|jmoshi-check|jmoshi-server|jmoshi-tunnel-help|moshirag-check|moshirag-env-check|moshirag-reference-encoder|moshirag-server|moshirag-plan|jmoshi-moshirag-plan|jmoshi-moshirag-server|translated-moshirag-check|translated-moshirag-server|translated-moshirag-gateway|translation-audio-check|translation-audio-demo|moshirag-audio-plan)
+  health|mock-demo|adapter-server|real-jmoshi-plan|clone-third-party|jmoshi-check|jmoshi-server|jmoshi-tunnel-help|moshirag-check|moshirag-env-check|moshirag-reference-encoder|moshirag-server|moshirag-plan|jmoshi-moshirag-plan|jmoshi-moshirag-server|translated-moshirag-check|translated-moshirag-server|translated-moshirag-gateway|translation-audio-check|translation-audio-demo|moshirag-audio-plan|translation-real-check|moshirag-folder-check|moshirag-roundtrip-plan|moshirag-roundtrip-demo|install-audio-deps|install-asr-deps|install-dev-deps)
     ;;
   *)
     echo "Unsupported mode: $MODE" >&2
@@ -481,7 +521,11 @@ print(output)
 PY
 }
 
-MOSHIRAG_DIR="$REPO_DIR/third_party/moshi-rag"
+if [[ "$MOSHIRAG_ROOT" = /* ]]; then
+  MOSHIRAG_DIR="$MOSHIRAG_ROOT"
+else
+  MOSHIRAG_DIR="$REPO_DIR/$MOSHIRAG_ROOT"
+fi
 
 check_port() {
   local port="$1"
@@ -1038,5 +1082,135 @@ PY
     echo "[remote] 4. Experimental live input is available through binary Opus WebSocket /api/chat."
     echo "[remote] Browser UI tunnel: ssh -N -L 18998:127.0.0.1:${MOSHIRAG_PORT} <user>@<host>"
     echo "[remote] Ports: MoshiRAG=${MOSHIRAG_PORT}, reference encoder=${REFERENCE_PORT}, reference LLM commonly=8002"
+    ;;
+  translation-real-check)
+    echo "[remote] mode=translation-real-check"
+    activate_moshirag_venv
+    export PYTHONPATH="$REPO_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
+    python - <<'PY'
+import importlib.util
+import os
+from pathlib import Path
+
+from j_moshi_rag.audio_translation import convert_wav
+
+def present(*names):
+    return all(bool(os.getenv(name)) for name in names)
+
+print(f"ASR provider available: {importlib.util.find_spec('faster_whisper') is not None}")
+print(f"CTranslate2 available: {importlib.util.find_spec('ctranslate2') is not None}")
+try:
+    import torch
+    print(f"CUDA available: {torch.cuda.is_available()}")
+except ImportError:
+    print("CUDA available: false (torch is not installed)")
+print(f"Translation config present: {present('TRANSLATION_BASE_URL', 'TRANSLATION_API_KEY', 'TRANSLATION_MODEL')}")
+print(f"TTS config present: {present('TTS_BASE_URL', 'TTS_API_KEY', 'TTS_MODEL')}")
+fixture = Path("tests/fixtures/japanese_question.wav")
+target = Path("artifacts/check/converted.wav")
+if fixture.is_file():
+    info = convert_wav(fixture, target, target_sample_rate=24000)
+    print(f"WAV conversion available: {info.sample_rate == 24000 and info.channels == 1}")
+else:
+    print("WAV conversion available: false (fixture missing)")
+PY
+    if command -v ffmpeg >/dev/null 2>&1; then
+      echo "ffmpeg available: true"
+    else
+      echo "ffmpeg available: false"
+    fi
+    ;;
+  moshirag-folder-check)
+    echo "[remote] mode=moshirag-folder-check"
+    activate_moshirag_venv
+    export PYTHONPATH="$MOSHIRAG_DIR/moshi${PYTHONPATH:+:$PYTHONPATH}"
+    echo "[remote] MoshiRAG root=$MOSHIRAG_DIR"
+    test -f "$MOSHIRAG_DIR/moshi/moshi/run_inference.py"
+    if python -m moshi.run_inference --help >/dev/null 2>&1; then
+      echo "[remote] module available: moshi.run_inference"
+    else
+      echo "[remote] module available: false (run_inference import or dependencies failed)"
+    fi
+    echo "[remote] input structure: INPUT_DIR/*.wav with optional same-stem .json sidecar"
+    echo "[remote] output structure: OUTPUT_DIR/<input-stem>.wav and <input-stem>.json"
+    if [ -d "${HF_HOME:-$HOME/.cache/huggingface}/hub/models--kyutai--moshika-rag-pytorch-bf16" ]; then
+      echo "[remote] MoshiRAG checkpoint cache present: true"
+    else
+      echo "[remote] MoshiRAG checkpoint cache present: false"
+    fi
+    echo "[remote] no model was loaded and no inference was run"
+    ;;
+  moshirag-roundtrip-plan)
+    echo "[remote] mode=moshirag-roundtrip-plan"
+    MOSHIRAG_PY="${MOSHIRAG_PYTHON:-$MOSHIRAG_VENV/bin/python}"
+    echo "[remote] Japanese input WAV: $INPUT_AUDIO"
+    echo "[remote] English input WAV: artifacts/roundtrip/user_input_en.wav"
+    echo "[remote] MoshiRAG input folder: temporary folder under $MOSHIRAG_OUTPUT_DIR"
+    echo "[remote] MoshiRAG command: $MOSHIRAG_PY -m moshi.run_inference --input-dir <input-dir> --output-dir <output-dir> --max-consecutive-silence-frames 40"
+    echo "[remote] MoshiRAG output: $MOSHIRAG_OUTPUT_DIR/moshirag_response_en.wav and optional JSON"
+    echo "[remote] Final Japanese WAV: $OUTPUT_AUDIO"
+    echo "[remote] Providers: ASR=$ASR_PROVIDER translation=$TRANSLATION_PROVIDER TTS=$TTS_PROVIDER MoshiRAG=$PROVIDER"
+    echo "[remote] Required env: REFERENCE_ENCODER_URL, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL_NAME, TRANSLATION_*, TTS_*"
+    echo "[remote] Models may be downloaded only after --execute-real --confirm-model-download"
+    ;;
+  moshirag-roundtrip-demo)
+    echo "[remote] mode=moshirag-roundtrip-demo provider=$PROVIDER"
+    if [ "$PROVIDER" = "real" ]; then
+      if [ "$EXECUTE_REAL" != "1" ] || [ "$CONFIRM_MODEL_DOWNLOAD" != "1" ]; then
+        echo "[remote] real roundtrip requires --execute-real and --confirm-model-download" >&2
+        exit 2
+      fi
+      activate_moshirag_venv
+      ROUNDTRIP_PY="python"
+      if [ "$ASR_PROVIDER" = "mock" ]; then ASR_PROVIDER="faster-whisper"; fi
+      if [ "$TRANSLATION_PROVIDER" = "mock" ]; then TRANSLATION_PROVIDER="llm"; fi
+      if [ "$TTS_PROVIDER" = "mock" ]; then TTS_PROVIDER="openai-compatible"; fi
+      MOSHIRAG_PROVIDER="real"
+    else
+      ROUNDTRIP_PY="$VENV_PY"
+      MOSHIRAG_PROVIDER="mock"
+    fi
+    export PYTHONPATH="$REPO_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
+    args=(
+      --input "$INPUT_AUDIO"
+      --output "$OUTPUT_AUDIO"
+      --artifacts-dir "artifacts/roundtrip"
+      --asr-provider "$ASR_PROVIDER"
+      --asr-model "$TRANSLATION_ASR_MODEL"
+      --asr-device "$ASR_DEVICE"
+      --asr-compute-type "$ASR_COMPUTE_TYPE"
+      --translation-provider "$TRANSLATION_PROVIDER"
+      --tts-provider "$TTS_PROVIDER"
+      --moshirag-provider "$MOSHIRAG_PROVIDER"
+      --moshirag-root "$MOSHIRAG_DIR"
+      --moshirag-python "${MOSHIRAG_PYTHON:-$MOSHIRAG_VENV/bin/python}"
+      --moshirag-output-dir "$MOSHIRAG_OUTPUT_DIR"
+      --moshirag-timeout "$MOSHIRAG_TIMEOUT"
+    )
+    if [ "$PROVIDER" = "real" ]; then
+      args+=(--execute-real --confirm-model-download)
+    fi
+    if [ "$KEEP_INTERMEDIATE" = "1" ]; then
+      args+=(--keep-intermediate)
+    fi
+    "$ROUNDTRIP_PY" "$REPO_DIR/scripts/run_moshirag_roundtrip.py" "${args[@]}"
+    ;;
+  install-audio-deps|install-asr-deps|install-dev-deps)
+    echo "[remote] mode=$MODE"
+    if [ "$EXECUTE_REAL" != "1" ]; then
+      echo "[remote] dependency installation requires --execute-real" >&2
+      exit 2
+    fi
+    case "$MODE" in
+      install-audio-deps) GROUP="audio" ;;
+      install-asr-deps) GROUP="asr" ;;
+      install-dev-deps) GROUP="dev" ;;
+    esac
+    if [ "$MODE" = "install-asr-deps" ] || [ "$MODE" = "install-audio-deps" ]; then
+      activate_moshirag_venv
+      python -m pip install -e "${REPO_DIR}[${GROUP}]"
+    else
+      "$VENV_PY" -m pip install -e "${REPO_DIR}[${GROUP}]"
+    fi
     ;;
 esac

@@ -6,23 +6,43 @@ audio:
 
 asr:
   provider: mock
-  model: ""
+  model: small
   language: ja
+  device: cpu
+  compute_type: int8
 
 translation:
   provider: mock
   source_language: ja
   target_language: en
   model: ""
+  base_url_env: TRANSLATION_BASE_URL
+  api_key_env: TRANSLATION_API_KEY
+  model_env: TRANSLATION_MODEL
 
 tts:
   provider: mock
   language: en
   voice: ""
   sample_rate: 24000
+  speed: 1.0
+  base_url_env: TTS_BASE_URL
+  api_key_env: TTS_API_KEY
+  model_env: TTS_MODEL
+  english_voice_env: TTS_ENGLISH_VOICE
+  japanese_voice_env: TTS_JAPANESE_VOICE
 
 moshirag:
   host: 127.0.0.1
   port: 8998
   websocket_path: /api/chat
   auto_send: false
+  provider: mock
+  root: third_party/moshi-rag
+  python: ""
+  timeout_seconds: 600
+  keep_intermediate: false
+
+roundtrip:
+  artifacts_dir: artifacts/roundtrip
+  show_transcripts: false

@@ -53,6 +53,16 @@ def test_remote_bootstrap_supports_expected_modes():
         "translated-moshirag-check",
         "translated-moshirag-server",
         "translated-moshirag-gateway",
+        "translation-audio-check",
+        "translation-audio-demo",
+        "moshirag-audio-plan",
+        "translation-real-check",
+        "moshirag-folder-check",
+        "moshirag-roundtrip-plan",
+        "moshirag-roundtrip-demo",
+        "install-audio-deps",
+        "install-asr-deps",
+        "install-dev-deps",
     ]:
         assert mode in script
 
@@ -194,3 +204,27 @@ def test_remote_bootstrap_supports_translated_moshirag_stack():
     assert "run_translated_moshirag_gateway.py" in script
     assert "faster_whisper" in script
     assert "facebook/mms-tts" not in script
+
+
+def test_remote_bootstrap_supports_file_audio_translation_modes():
+    script = read_script()
+
+    assert "mode=translation-audio-check" in script
+    assert "mode=translation-audio-demo" in script
+    assert "mode=moshirag-audio-plan" in script
+    assert "run_ja_to_en_audio_demo.py" in script
+    assert "non-mock audio providers require --execute-real" in script
+    assert "python -m moshi.run_inference" in script
+
+
+def test_audio_translation_docs_exist():
+    for name in [
+        "japanese_audio_to_moshirag_plan.md",
+        "translation_sandwich_architecture.md",
+        "moshirag_audio_input_investigation.md",
+        "translation_latency_evaluation.md",
+        "offline_moshirag_roundtrip.md",
+        "real_audio_provider_setup.md",
+        "moshirag_folder_inference.md",
+    ]:
+        assert (ROOT / "docs" / name).exists()

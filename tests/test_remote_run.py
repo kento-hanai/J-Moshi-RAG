@@ -24,12 +24,25 @@ def make_args(**overrides):
         "reference_device": remote_run.DEFAULT_REFERENCE_DEVICE,
         "translation_gateway_port": remote_run.DEFAULT_TRANSLATION_GATEWAY_PORT,
         "translation_asr_model": remote_run.DEFAULT_TRANSLATION_ASR_MODEL,
+        "asr_device": "cpu",
+        "asr_compute_type": "int8",
+        "input_audio": remote_run.DEFAULT_INPUT_AUDIO,
+        "output_audio": remote_run.DEFAULT_OUTPUT_AUDIO,
+        "asr_provider": "mock",
+        "translation_provider": "mock",
+        "tts_provider": "mock",
+        "moshirag_root": "third_party/moshi-rag",
+        "moshirag_python": remote_run.DEFAULT_MOSHIRAG_PYTHON,
+        "moshirag_output_dir": "artifacts/roundtrip/moshirag",
+        "moshirag_timeout": 600.0,
+        "keep_intermediate": False,
         "llm_backend": remote_run.DEFAULT_LLM_BACKEND,
         "llm_base_url": remote_run.DEFAULT_LLM_BASE_URL,
         "llm_model_name": remote_run.DEFAULT_LLM_MODEL_NAME,
         "llm_api_key_env": remote_run.DEFAULT_LLM_API_KEY_ENV,
         "remote_env_file": remote_run.DEFAULT_REMOTE_ENV_FILE,
         "execute_real": False,
+        "confirm_model_download": False,
         "dry_run": False,
     }
     values.update(overrides)
@@ -106,6 +119,13 @@ def test_build_ssh_command_contains_bootstrap_arguments():
     assert remote_run.DEFAULT_REFERENCE_DEVICE in command
     assert "--translation-gateway-port" in command
     assert "--translation-asr-model" in command
+    assert "--input-audio" in command
+    assert remote_run.DEFAULT_INPUT_AUDIO in command
+    assert "--output-audio" in command
+    assert remote_run.DEFAULT_OUTPUT_AUDIO in command
+    assert "--asr-provider" in command
+    assert "--translation-provider" in command
+    assert "--tts-provider" in command
     assert "--llm-backend" in command
     assert "--llm-base-url" in command
     assert "https://api.openai.com/v1" in command

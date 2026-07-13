@@ -1015,6 +1015,61 @@ Further details:
 - `docs/moshirag_audio_input_investigation.md`
 - `docs/translation_latency_evaluation.md`
 
+## Offline Japanese MoshiRAG round trip
+
+Completed:
+
+```text
+Japanese WAV -> ASR -> translation -> English WAV
+-> official MoshiRAG folder inference -> English response WAV
+-> ASR -> translation -> Japanese response WAV
+```
+
+The complete download-free smoke test is:
+
+```powershell
+python scripts/run_moshirag_roundtrip.py `
+  --input tests/fixtures/japanese_question.wav `
+  --output artifacts/mock_answer_ja.wav `
+  --asr-provider mock `
+  --translation-provider mock `
+  --tts-provider mock `
+  --moshirag-provider mock
+```
+
+Real-provider planning does not load models or call APIs:
+
+```powershell
+python scripts/run_moshirag_roundtrip.py `
+  --input samples/question_ja.wav `
+  --output artifacts/answer_ja.wav `
+  --asr-provider faster-whisper `
+  --translation-provider llm `
+  --tts-provider openai-compatible `
+  --moshirag-provider real `
+  --moshirag-root third_party/moshi-rag `
+  --dry-run
+```
+
+Remote checks are available as `translation-real-check`,
+`moshirag-folder-check`, `moshirag-roundtrip-plan`, and
+`moshirag-roundtrip-demo`. Real remote execution requires both `--execute-real`
+and `--confirm-model-download`. Mock remains the default.
+
+Optional dependencies are separated in `pyproject.toml`; for example,
+`python -m pip install -e ".[asr]"`. The remote runner never installs an
+optional group unless an explicit `install-*-deps` mode is used with
+`--execute-real`.
+
+Detailed instructions:
+
+- `docs/offline_moshirag_roundtrip.md`
+- `docs/real_audio_provider_setup.md`
+- `docs/moshirag_folder_inference.md`
+
+This stage is an offline one-turn experiment. Real-time WebSocket translation
+and full-duplex behavior are not yet evaluated.
+
 ## Optional Real Providers
 
 `mock` remains the only provider used by default in tests. Optional providers are explicit:

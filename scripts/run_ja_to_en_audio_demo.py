@@ -28,7 +28,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Japanese WAV to English MoshiRAG WAV MVP")
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--asr-provider", choices=["mock", "whisper"], default="mock")
+    parser.add_argument(
+        "--asr-provider", choices=["mock", "whisper", "faster-whisper"], default="mock"
+    )
     parser.add_argument("--translation-provider", choices=["mock", "llm"], default="mock")
     parser.add_argument("--tts-provider", choices=["mock", "system"], default="mock")
     parser.add_argument("--asr-model", default="small")

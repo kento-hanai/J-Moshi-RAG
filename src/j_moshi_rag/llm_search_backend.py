@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
-from typing import Mapping, Optional, Protocol, Sequence
+from typing import Callable, Mapping, Optional, Protocol, Sequence
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 
 ConversationTurn = Mapping[str, str]
@@ -115,16 +118,78 @@ class GeminiLLMSearchProvider:
 
 
 class OpenAILLMSearchProvider:
-    """Optional OpenAI provider placeholder."""
+    """Generate a MoshiRAG reference with an OpenAI-compatible chat API."""
 
-    def __init__(self, api_key_env: str = "OPENAI_API_KEY") -> None:
+    def __init__(
+        self,
+        api_key_env: str = "OPENAI_API_KEY",
+        *,
+        base_url: Optional[str] = None,
+        model: Optional[str] = None,
+        timeout: float = 20.0,
+        transport: Optional[
+            Callable[
+                [str, Mapping[str, str], Mapping[str, object], float],
+                Mapping[str, object],
+            ]
+        ] = None,
+    ) -> None:
         self.api_key_env = api_key_env
         self.api_key = os.environ.get(api_key_env)
+        self.base_url = (
+            base_url or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1"
+        ).rstrip("/")
+        self.model = model or os.environ.get("OPENAI_MODEL") or "gpt-4o-mini"
+        self.timeout = timeout
+        self._transport = transport or _post_json
 
     def search(self, request: LLMSearchRequest) -> LLMSearchResult:
         if not self.api_key:
             raise RuntimeError(f"{self.api_key_env} is required for OpenAI search.")
-        raise NotImplementedError("OpenAILLMSearchProvider is optional and experimental.")
+        conversation = _format_conversation(request.conversation)
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": MOSHIRAG_REFERENCE_SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": f"次の会話に対する参照文を作成してください。\n\n{conversation}",
+                },
+            ],
+            "temperature": 0.2,
+            "max_tokens": 300,
+        }
+        response = self._transport(
+            f"{self.base_url}/chat/completions",
+            {
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            payload,
+            self.timeout,
+        )
+        reference_text = _chat_completion_text(response)
+        if not reference_text:
+            raise RuntimeError("OpenAI search returned an empty reference text.")
+        reference = LLMReference(
+            title="LLM-generated MoshiRAG reference",
+            content=reference_text,
+            source=f"openai:{self.model}",
+            score=1.0,
+        )
+        return LLMSearchResult(
+            should_retrieve=True,
+            query=_latest_user_text(request.conversation),
+            references=(reference,),
+            reference_text=reference_text,
+        )
+
+
+MOSHIRAG_REFERENCE_SYSTEM_PROMPT = (
+    "あなたは音声対話モデルを補助する参照文生成器です。会話履歴を読み、次の応答で役立つ"
+    "事実、推論、応答方針を日本語で簡潔にまとめてください。話者への直接の呼びかけや前置きは避け、"
+    "参照文だけを一段落で返してください。根拠のない断定はせず、情報不足なら確認すべき点を示してください。"
+)
 
 
 class LLMSearchBackend:
@@ -231,3 +296,52 @@ def _truncate(text: str, max_chars: int) -> str:
     if max_chars <= 0 or len(text) <= max_chars:
         return text
     return text[:max_chars].rstrip()
+
+
+def _format_conversation(conversation: Sequence[ConversationTurn]) -> str:
+    role_names = {"user": "user", "assistant": "moshi", "system": "system"}
+    lines = []
+    for turn in conversation:
+        content = str(turn.get("content", "")).strip()
+        if content:
+            lines.append(f"{role_names.get(turn.get('role', ''), 'user')}: {content}")
+    return "\n".join(lines)
+
+
+def _post_json(
+    url: str,
+    headers: Mapping[str, str],
+    payload: Mapping[str, object],
+    timeout: float,
+) -> Mapping[str, object]:
+    request = Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers=dict(headers),
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"OpenAI search HTTP {exc.code}: {detail}") from exc
+    except URLError as exc:
+        raise RuntimeError(f"OpenAI search connection failed: {exc.reason}") from exc
+    if not isinstance(data, Mapping):
+        raise RuntimeError("OpenAI search returned an invalid JSON object.")
+    return data
+
+
+def _chat_completion_text(response: Mapping[str, object]) -> str:
+    choices = response.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise RuntimeError("OpenAI search response has no choices.")
+    first = choices[0]
+    if not isinstance(first, Mapping):
+        raise RuntimeError("OpenAI search response choice is invalid.")
+    message = first.get("message")
+    if not isinstance(message, Mapping):
+        raise RuntimeError("OpenAI search response has no message.")
+    content = message.get("content")
+    return content.strip() if isinstance(content, str) else ""

@@ -17,6 +17,7 @@ DEFAULT_WORKDIR = "$HOME/.cache/j-moshi-rag-runner"
 DEFAULT_QUERY = "最近、不安で眠れません"
 DEFAULT_JMOSHI_VENV = "~/venvs/j-moshi"
 DEFAULT_MOSHIRAG_VENV = "~/venvs/moshi-rag"
+DEFAULT_MOSHIRAG_PYTHON = "~/venvs/moshi-rag/bin/python"
 DEFAULT_HF_REPO = "nu-dialogue/j-moshi-ext"
 DEFAULT_JMOSHI_PORT = 8998
 DEFAULT_MOSHIRAG_PORT = 8998
@@ -27,6 +28,7 @@ DEFAULT_TRANSLATION_GATEWAY_PORT = 5011
 DEFAULT_TRANSLATION_ASR_MODEL = "small"
 DEFAULT_INPUT_AUDIO = "tests/fixtures/japanese_question.wav"
 DEFAULT_OUTPUT_AUDIO = "artifacts/moshirag_input_en.wav"
+DEFAULT_ROUNDTRIP_OUTPUT_AUDIO = "artifacts/roundtrip/answer_ja.wav"
 DEFAULT_LLM_BACKEND = "openai-compatible"
 DEFAULT_LLM_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_LLM_MODEL_NAME = "gpt-4o-mini"
@@ -54,6 +56,13 @@ VALID_MODES = {
     "translation-audio-check",
     "translation-audio-demo",
     "moshirag-audio-plan",
+    "translation-real-check",
+    "moshirag-folder-check",
+    "moshirag-roundtrip-plan",
+    "moshirag-roundtrip-demo",
+    "install-audio-deps",
+    "install-asr-deps",
+    "install-dev-deps",
 }
 
 
@@ -87,12 +96,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--translation-gateway-port", type=int, default=DEFAULT_TRANSLATION_GATEWAY_PORT
     )
-    parser.add_argument("--translation-asr-model", default=DEFAULT_TRANSLATION_ASR_MODEL)
+    parser.add_argument("--translation-asr-model", "--asr-model", default=DEFAULT_TRANSLATION_ASR_MODEL)
+    parser.add_argument("--asr-device", default="cpu")
+    parser.add_argument("--asr-compute-type", default="int8")
     parser.add_argument("--input-audio", default=DEFAULT_INPUT_AUDIO)
     parser.add_argument("--output-audio", default=DEFAULT_OUTPUT_AUDIO)
-    parser.add_argument("--asr-provider", choices=["mock", "whisper"], default="mock")
+    parser.add_argument(
+        "--asr-provider", choices=["mock", "whisper", "faster-whisper"], default="mock"
+    )
     parser.add_argument("--translation-provider", choices=["mock", "llm"], default="mock")
-    parser.add_argument("--tts-provider", choices=["mock", "system"], default="mock")
+    parser.add_argument(
+        "--tts-provider", choices=["mock", "system", "openai-compatible"], default="mock"
+    )
+    parser.add_argument("--moshirag-root", default="third_party/moshi-rag")
+    parser.add_argument("--moshirag-python", default=DEFAULT_MOSHIRAG_PYTHON)
+    parser.add_argument("--moshirag-output-dir", default="artifacts/roundtrip/moshirag")
+    parser.add_argument("--moshirag-timeout", type=float, default=600.0)
+    parser.add_argument("--keep-intermediate", action="store_true")
     parser.add_argument("--llm-backend", default=DEFAULT_LLM_BACKEND)
     parser.add_argument("--llm-base-url", default=DEFAULT_LLM_BASE_URL)
     parser.add_argument("--llm-model-name", default=DEFAULT_LLM_MODEL_NAME)
@@ -110,6 +130,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--execute-real",
         action="store_true",
         help="Allow remote modes that can load real models or download large weights.",
+    )
+    parser.add_argument(
+        "--confirm-model-download",
+        action="store_true",
+        help="Confirm that a real mode may access model files or download uncached weights.",
     )
     parser.add_argument("--dry-run", action="store_true")
     return parser
@@ -160,6 +185,10 @@ def build_ssh_command(args: argparse.Namespace) -> list[str]:
         str(args.translation_gateway_port),
         "--translation-asr-model",
         args.translation_asr_model,
+        "--asr-device",
+        args.asr_device,
+        "--asr-compute-type",
+        args.asr_compute_type,
         "--input-audio",
         args.input_audio,
         "--output-audio",
@@ -170,6 +199,14 @@ def build_ssh_command(args: argparse.Namespace) -> list[str]:
         args.translation_provider,
         "--tts-provider",
         args.tts_provider,
+        "--moshirag-root",
+        args.moshirag_root,
+        "--moshirag-python",
+        args.moshirag_python,
+        "--moshirag-output-dir",
+        args.moshirag_output_dir,
+        "--moshirag-timeout",
+        str(args.moshirag_timeout),
         "--llm-backend",
         args.llm_backend,
         "--llm-base-url",
@@ -183,6 +220,10 @@ def build_ssh_command(args: argparse.Namespace) -> list[str]:
     ]
     if args.execute_real:
         command.append("--execute-real")
+    if args.keep_intermediate:
+        command.append("--keep-intermediate")
+    if args.confirm_model_download:
+        command.append("--confirm-model-download")
     return command
 
 

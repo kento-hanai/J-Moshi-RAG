@@ -1,4 +1,9 @@
-from j_moshi_rag import LLMSearchBackend, LLMSearchRequest, MockLLMSearchProvider
+from j_moshi_rag import (
+    LLMSearchBackend,
+    LLMSearchRequest,
+    MockLLMSearchProvider,
+    OpenAILLMSearchProvider,
+)
 
 
 def test_llm_search_backend_returns_reference_text_with_mock_provider():
@@ -38,3 +43,44 @@ def test_llm_search_backend_can_skip_before_retrieve_turn():
 
     assert result.should_retrieve is False
     assert result.reference_text == ""
+
+
+def test_openai_provider_generates_moshirag_reference_without_real_api(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    calls = []
+
+    def fake_transport(url, headers, payload, timeout):
+        calls.append((url, headers, payload, timeout))
+        return {
+            "choices": [
+                {"message": {"content": "発表前の不安が続いている。まず状況を一つ確認する。"}}
+            ]
+        }
+
+    provider = OpenAILLMSearchProvider(
+        base_url="https://example.invalid/v1",
+        model="test-model",
+        transport=fake_transport,
+    )
+    result = provider.search(
+        LLMSearchRequest.from_user_text("明日の発表が不安です", session_id="test")
+    )
+
+    assert result.should_retrieve is True
+    assert result.reference_text.startswith("発表前の不安")
+    assert result.references[0].source == "openai:test-model"
+    assert calls[0][0] == "https://example.invalid/v1/chat/completions"
+    assert calls[0][1]["Authorization"] == "Bearer test-key"
+    assert "明日の発表が不安です" in calls[0][2]["messages"][1]["content"]
+
+
+def test_openai_provider_requires_environment_key(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    provider = OpenAILLMSearchProvider(transport=lambda *_: {})
+
+    try:
+        provider.search(LLMSearchRequest.from_user_text("不安です"))
+    except RuntimeError as exc:
+        assert "OPENAI_API_KEY" in str(exc)
+    else:
+        raise AssertionError("missing API key should fail before an external request")

@@ -53,7 +53,8 @@ class FasterWhisperASRProvider:
                 from faster_whisper import WhisperModel
             except ImportError as exc:
                 raise RuntimeError(
-                    "faster-whisper is not installed. Install it explicitly before using --asr-provider whisper."
+                    "faster-whisper is not installed. Run `python -m pip install -e .[asr]` "
+                    "before using --asr-provider faster-whisper."
                 ) from exc
             self._model = WhisperModel(
                 self.model_name,
@@ -70,7 +71,10 @@ class FasterWhisperASRProvider:
             )
             text = "".join(segment.text for segment in segments).strip()
         except Exception as exc:
-            raise RuntimeError(f"Whisper failed to transcribe {audio_path}: {exc}") from exc
+            raise RuntimeError(
+                f"faster-whisper transcription failed (model={self.model_name}, "
+                f"device={self.device}, compute_type={self.compute_type}): {exc}"
+            ) from exc
         if not text:
             raise RuntimeError(f"Whisper returned no speech for {audio_path}")
         probability = getattr(metadata, "language_probability", None)
