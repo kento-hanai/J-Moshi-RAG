@@ -1,0 +1,28 @@
+audio:
+  input_sample_rate: 16000
+  moshirag_sample_rate: 24000
+  channels: 1
+  output_format: wav
+
+asr:
+  provider: mock
+  model: ""
+  language: ja
+
+translation:
+  provider: mock
+  source_language: ja
+  target_language: en
+  model: ""
+
+tts:
+  provider: mock
+  language: en
+  voice: ""
+  sample_rate: 24000
+
+moshirag:
+  host: 127.0.0.1
+  port: 8998
+  websocket_path: /api/chat
+  auto_send: false

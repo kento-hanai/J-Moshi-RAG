@@ -25,6 +25,8 @@ DEFAULT_REFERENCE_PORT = 8001
 DEFAULT_REFERENCE_DEVICE = "0"
 DEFAULT_TRANSLATION_GATEWAY_PORT = 5011
 DEFAULT_TRANSLATION_ASR_MODEL = "small"
+DEFAULT_INPUT_AUDIO = "tests/fixtures/japanese_question.wav"
+DEFAULT_OUTPUT_AUDIO = "artifacts/moshirag_input_en.wav"
 DEFAULT_LLM_BACKEND = "openai-compatible"
 DEFAULT_LLM_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_LLM_MODEL_NAME = "gpt-4o-mini"
@@ -49,6 +51,9 @@ VALID_MODES = {
     "translated-moshirag-check",
     "translated-moshirag-server",
     "translated-moshirag-gateway",
+    "translation-audio-check",
+    "translation-audio-demo",
+    "moshirag-audio-plan",
 }
 
 
@@ -83,6 +88,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--translation-gateway-port", type=int, default=DEFAULT_TRANSLATION_GATEWAY_PORT
     )
     parser.add_argument("--translation-asr-model", default=DEFAULT_TRANSLATION_ASR_MODEL)
+    parser.add_argument("--input-audio", default=DEFAULT_INPUT_AUDIO)
+    parser.add_argument("--output-audio", default=DEFAULT_OUTPUT_AUDIO)
+    parser.add_argument("--asr-provider", choices=["mock", "whisper"], default="mock")
+    parser.add_argument("--translation-provider", choices=["mock", "llm"], default="mock")
+    parser.add_argument("--tts-provider", choices=["mock", "system"], default="mock")
     parser.add_argument("--llm-backend", default=DEFAULT_LLM_BACKEND)
     parser.add_argument("--llm-base-url", default=DEFAULT_LLM_BASE_URL)
     parser.add_argument("--llm-model-name", default=DEFAULT_LLM_MODEL_NAME)
@@ -150,6 +160,16 @@ def build_ssh_command(args: argparse.Namespace) -> list[str]:
         str(args.translation_gateway_port),
         "--translation-asr-model",
         args.translation_asr_model,
+        "--input-audio",
+        args.input_audio,
+        "--output-audio",
+        args.output_audio,
+        "--asr-provider",
+        args.asr_provider,
+        "--translation-provider",
+        args.translation_provider,
+        "--tts-provider",
+        args.tts_provider,
         "--llm-backend",
         args.llm_backend,
         "--llm-base-url",

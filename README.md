@@ -928,6 +928,93 @@ shows each intermediate translation, and plays the final Japanese WAV.
 For a download-free smoke test, start only the gateway with `--provider mock`
 and omit `--execute-real`. Mock mode does not call MoshiRAG or external APIs.
 
+## Japanese-to-English audio bridge for MoshiRAG
+
+This file-based MVP converts a Japanese WAV into an English WAV that MoshiRAG
+can accept. It is deliberately turn based, not real time:
+
+```text
+Japanese WAV -> Japanese ASR -> Japanese-to-English translation
+-> English TTS -> 24 kHz mono PCM WAV
+```
+
+The download-free mock demo is:
+
+```powershell
+python scripts/run_ja_to_en_audio_demo.py `
+  --input tests/fixtures/japanese_question.wav `
+  --output artifacts/moshirag_input_en.wav `
+  --asr-provider mock `
+  --translation-provider mock `
+  --tts-provider mock
+```
+
+An optional real-provider example is:
+
+```powershell
+$env:TRANSLATION_BASE_URL="https://openrouter.ai/api/v1"
+$env:TRANSLATION_MODEL="openrouter/free"
+$env:TRANSLATION_API_KEY="your-key"
+python scripts/run_ja_to_en_audio_demo.py `
+  --input samples/question_ja.wav `
+  --output artifacts/moshirag_input_en.wav `
+  --asr-provider whisper `
+  --translation-provider llm `
+  --tts-provider system
+```
+
+Real ASR needs `faster-whisper`. System TTS needs `pyttsx3` and an available OS
+voice. Install these explicitly; importing the package and running pytest never
+loads a model or downloads weights. API keys are read from environment variables
+and must not be placed in the repository.
+
+Remote mock execution on the GPU PC:
+
+```powershell
+python scripts/remote_run.py `
+  --host hanai@endo-desktop `
+  --repo https://github.com/kento-hanai/J-Moshi-RAG.git `
+  --branch main `
+  --mode translation-audio-demo `
+  --input-audio tests/fixtures/japanese_question.wav `
+  --output-audio artifacts/moshirag_input_en.wav `
+  --asr-provider mock `
+  --translation-provider mock `
+  --tts-provider mock
+```
+
+Use `--mode translation-audio-check` to inspect optional modules, ffmpeg, the
+fixture, and GPU status without loading a model. Use `--mode moshirag-audio-plan`
+to print the MoshiRAG startup and input sequence.
+
+For the first real MoshiRAG evaluation, place the generated WAV in a dedicated
+input directory and use upstream's official offline command:
+
+```bash
+python -m moshi.run_inference \
+  --input-dir INPUT_DIR \
+  --output-dir OUTPUT_DIR \
+  --max-consecutive-silence-frames 40
+```
+
+The server also accepts `0x01` + Opus messages on the `/api/chat` WebSocket. The
+experimental `scripts/send_audio_to_moshirag.py` follows that confirmed protocol,
+but upstream folder inference is preferred because it saves both response WAVs
+and JSON traces. A virtual microphone is only needed for manual browser playback.
+
+Audio recordings, `artifacts/`, and caches are ignored by git. Only the synthetic
+test fixture is tracked. The CLI prints stage timings for ASR, translation, TTS,
+and total latency; see `docs/translation_latency_evaluation.md` for evaluation
+guidance. Known limits are loss of full-duplex interaction, translation error
+propagation, emotional nuance loss, and cold-start/API latency.
+
+Further details:
+
+- `docs/japanese_audio_to_moshirag_plan.md`
+- `docs/translation_sandwich_architecture.md`
+- `docs/moshirag_audio_input_investigation.md`
+- `docs/translation_latency_evaluation.md`
+
 ## Optional Real Providers
 
 `mock` remains the only provider used by default in tests. Optional providers are explicit:

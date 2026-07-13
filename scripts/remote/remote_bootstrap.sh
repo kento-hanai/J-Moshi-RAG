@@ -17,6 +17,11 @@ REFERENCE_PORT="8001"
 REFERENCE_DEVICE="0"
 TRANSLATION_GATEWAY_PORT="5011"
 TRANSLATION_ASR_MODEL="small"
+INPUT_AUDIO="tests/fixtures/japanese_question.wav"
+OUTPUT_AUDIO="artifacts/moshirag_input_en.wav"
+ASR_PROVIDER="mock"
+TRANSLATION_PROVIDER="mock"
+TTS_PROVIDER="mock"
 LLM_BACKEND="openai-compatible"
 REMOTE_LLM_BASE_URL="https://api.openai.com/v1"
 REMOTE_LLM_MODEL_NAME="gpt-4o-mini"
@@ -95,6 +100,26 @@ while [ "$#" -gt 0 ]; do
       TRANSLATION_ASR_MODEL="$2"
       shift 2
       ;;
+    --input-audio)
+      INPUT_AUDIO="$2"
+      shift 2
+      ;;
+    --output-audio)
+      OUTPUT_AUDIO="$2"
+      shift 2
+      ;;
+    --asr-provider)
+      ASR_PROVIDER="$2"
+      shift 2
+      ;;
+    --translation-provider)
+      TRANSLATION_PROVIDER="$2"
+      shift 2
+      ;;
+    --tts-provider)
+      TTS_PROVIDER="$2"
+      shift 2
+      ;;
     --llm-backend)
       LLM_BACKEND="$2"
       shift 2
@@ -137,7 +162,7 @@ if [ -z "$MODE" ]; then
 fi
 
 case "$MODE" in
-  health|mock-demo|adapter-server|real-jmoshi-plan|clone-third-party|jmoshi-check|jmoshi-server|jmoshi-tunnel-help|moshirag-check|moshirag-env-check|moshirag-reference-encoder|moshirag-server|moshirag-plan|jmoshi-moshirag-plan|jmoshi-moshirag-server|translated-moshirag-check|translated-moshirag-server|translated-moshirag-gateway)
+  health|mock-demo|adapter-server|real-jmoshi-plan|clone-third-party|jmoshi-check|jmoshi-server|jmoshi-tunnel-help|moshirag-check|moshirag-env-check|moshirag-reference-encoder|moshirag-server|moshirag-plan|jmoshi-moshirag-plan|jmoshi-moshirag-server|translated-moshirag-check|translated-moshirag-server|translated-moshirag-gateway|translation-audio-check|translation-audio-demo|moshirag-audio-plan)
     ;;
   *)
     echo "Unsupported mode: $MODE" >&2
@@ -943,5 +968,75 @@ PY
       --llm-model-name "$REMOTE_LLM_MODEL_NAME" \
       --llm-api-key-env "$LLM_API_KEY_ENV" \
       --asr-model "$TRANSLATION_ASR_MODEL"
+    ;;
+  translation-audio-check)
+    echo "[remote] mode=translation-audio-check"
+    echo "[remote] python=$($VENV_PY --version 2>&1)"
+    "$VENV_PY" - <<'PY'
+import importlib.util
+from pathlib import Path
+
+from j_moshi_rag.audio_translation import validate_wav
+
+for name in ["wave", "faster_whisper", "pyttsx3"]:
+    print(f"[remote] {name} importable: {importlib.util.find_spec(name) is not None}")
+fixture = Path("tests/fixtures/japanese_question.wav")
+if fixture.exists():
+    info = validate_wav(fixture)
+    print(f"[remote] sample WAV valid: rate={info.sample_rate} channels={info.channels} duration={info.duration_seconds:.3f}s")
+else:
+    print(f"[remote] sample WAV missing: {fixture}")
+PY
+    if command -v ffmpeg >/dev/null 2>&1; then
+      echo "[remote] ffmpeg available: yes"
+    else
+      echo "[remote] ffmpeg available: no (not required for mock mode)"
+    fi
+    if command -v nvidia-smi >/dev/null 2>&1; then
+      nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader
+    else
+      echo "[remote] nvidia-smi unavailable"
+    fi
+    ;;
+  translation-audio-demo)
+    echo "[remote] mode=translation-audio-demo"
+    if { [ "$ASR_PROVIDER" != "mock" ] || [ "$TRANSLATION_PROVIDER" != "mock" ] || [ "$TTS_PROVIDER" != "mock" ]; } && [ "$EXECUTE_REAL" != "1" ]; then
+      echo "[remote] non-mock audio providers require --execute-real because models or APIs may be used" >&2
+      exit 2
+    fi
+    AUDIO_PY="$VENV_PY"
+    if [ "$ASR_PROVIDER" != "mock" ] || [ "$TTS_PROVIDER" != "mock" ]; then
+      activate_moshirag_venv
+      AUDIO_PY="python"
+      export PYTHONPATH="$REPO_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
+    fi
+    args=(
+      --input "$INPUT_AUDIO"
+      --output "$OUTPUT_AUDIO"
+      --asr-provider "$ASR_PROVIDER"
+      --translation-provider "$TRANSLATION_PROVIDER"
+      --tts-provider "$TTS_PROVIDER"
+      --asr-model "$TRANSLATION_ASR_MODEL"
+    )
+    if [ "$TRANSLATION_PROVIDER" = "llm" ]; then
+      args+=(
+        --translation-base-url "$REMOTE_LLM_BASE_URL"
+        --translation-model "$REMOTE_LLM_MODEL_NAME"
+        --translation-api-key-env "$LLM_API_KEY_ENV"
+      )
+    fi
+    "$AUDIO_PY" "$REPO_DIR/scripts/run_ja_to_en_audio_demo.py" "${args[@]}"
+    ;;
+  moshirag-audio-plan)
+    echo "[remote] mode=moshirag-audio-plan"
+    echo "[remote] No model is loaded in this planning mode."
+    echo "[remote] 1. Start retrieval LLM, reference encoder (${REFERENCE_PORT}), then MoshiRAG (${MOSHIRAG_PORT})."
+    echo "[remote] 2. Generate English input WAV:"
+    echo "python scripts/run_ja_to_en_audio_demo.py --input ${INPUT_AUDIO} --output ${OUTPUT_AUDIO} --asr-provider mock --translation-provider mock --tts-provider mock"
+    echo "[remote] 3. Preferred reproducible input: place the WAV in an input folder and run:"
+    echo "python -m moshi.run_inference --input-dir <input-dir> --output-dir <output-dir> --max-consecutive-silence-frames 40"
+    echo "[remote] 4. Experimental live input is available through binary Opus WebSocket /api/chat."
+    echo "[remote] Browser UI tunnel: ssh -N -L 18998:127.0.0.1:${MOSHIRAG_PORT} <user>@<host>"
+    echo "[remote] Ports: MoshiRAG=${MOSHIRAG_PORT}, reference encoder=${REFERENCE_PORT}, reference LLM commonly=8002"
     ;;
 esac

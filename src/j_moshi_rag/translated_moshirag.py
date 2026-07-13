@@ -98,8 +98,11 @@ class OpenAICompatibleTranslator:
                 {
                     "role": "system",
                     "content": (
-                        "You are a literal dialogue translator. Preserve meaning, tone, names, "
-                        "and factual details. Return only the translation without commentary."
+                        "You translate spoken dialogue faithfully. Preserve meaning, emotional "
+                        "intensity, names, and factual details. Add or omit nothing. Do not turn "
+                        "ordinary psychological expressions into diagnostic terms. Use natural "
+                        "spoken language that is easy for speech synthesis to read. Return only "
+                        "the translation without commentary."
                     ),
                 },
                 {

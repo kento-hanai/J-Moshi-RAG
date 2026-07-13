@@ -10,3 +10,10 @@ chroma_db_tagged/
 *.log
 third_party/
 firsttype-RAG/
+artifacts/
+audio_cache/
+samples/private/
+*.wav
+*.mp3
+*.flac
+!tests/fixtures/japanese_question.wav
